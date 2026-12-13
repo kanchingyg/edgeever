@@ -21,6 +21,7 @@ import { cors } from "hono/cors";
 import { resolveContainerImageSource } from "./container-image-source";
 import apiProbe from "../../../docs/openapi.json";
 import releaseSummary from "../../../release-summary.json";
+import { buildNoteCountHelper } from "./note-count-helper";
 import {
   authenticateRequest,
   authenticateSession,
@@ -247,6 +248,29 @@ app.use("/api/public/*", async (c, next) => {
 });
 
 app.get("/api/release", (c) => c.json(releaseSummary));
+
+app.get("/api/notes/helper", async (c) => {
+  let active = 0;
+  let trashed = 0;
+  const database = c.env.storage?.db;
+  if (database) {
+    try {
+      const row = await database
+        .prepare(
+          `SELECT
+             COALESCE(SUM(CASE WHEN is_deleted = 0 THEN 1 ELSE 0 END), 0) AS active,
+             COALESCE(SUM(CASE WHEN is_deleted = 1 THEN 1 ELSE 0 END), 0) AS trashed
+           FROM memos`,
+        )
+        .first<{ active: number; trashed: number }>();
+      active = Number(row?.active ?? 0);
+      trashed = Number(row?.trashed ?? 0);
+    } catch {
+      // Keep zeros when D1 is unavailable (tests / cold bootstrap).
+    }
+  }
+  return c.json(buildNoteCountHelper({ active, trashed }));
+});
 
 const getAppliedMigration = async (env: Bindings) => {
   try {
